@@ -30,10 +30,11 @@ class TestBotStatusTracker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.send_message.await_count, 1)
         self.assertIn("Recovered", bot.send_message.call_args.kwargs["text"])
 
-        # Advance monotonic clock past status_interval_sec
-        with patch("status.time.monotonic", side_effect=[tracker.started_monotonic + 125.0, tracker.last_status_monotonic + 125.0]):
+        advanced_time = tracker.last_status_monotonic + 125.0
+        with patch("status.time.monotonic", return_value=advanced_time):
             self.assertTrue(tracker.should_send_periodic_status())
             await tracker.send_periodic_status(bot)
+            self.assertEqual(tracker.last_status_monotonic, advanced_time)
 
         self.assertEqual(bot.send_message.await_count, 2)
         self.assertIn("Status Summary", bot.send_message.call_args.kwargs["text"])
