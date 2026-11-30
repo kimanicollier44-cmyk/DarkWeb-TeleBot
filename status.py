@@ -1,7 +1,12 @@
 import os
 import time
 from dataclasses import dataclass, field
-from telegram import Bot
+from typing import Any
+
+try:
+    from telegram import Bot
+except ModuleNotFoundError:
+    Bot = Any  # type: ignore[misc,assignment]
 
 DEFAULT_STATUS_INTERVAL_SEC = int(os.getenv("STATUS_INTERVAL_SEC", "3600"))
 DEFAULT_NOTIFY_RECOVERY = os.getenv("NOTIFY_RECOVERY", "true").strip().lower() in ("1", "true", "yes", "on")
@@ -42,7 +47,7 @@ class BotStatusTracker:
             return False
         return (time.monotonic() - self.last_status_monotonic) >= self.status_interval_sec
 
-    async def send_recovery_notice(self, bot: Bot, prior_failures: int, prior_error: str | None) -> None:
+    async def send_recovery_notice(self, bot: Any, prior_failures: int, prior_error: str | None) -> None:
         if not self.notify_recovery:
             return
         msg = (
@@ -52,7 +57,7 @@ class BotStatusTracker:
         )
         await bot.send_message(chat_id=self.chat_id, text=msg, parse_mode="Markdown")
 
-    async def send_periodic_status(self, bot: Bot) -> None:
+    async def send_periodic_status(self, bot: Any) -> None:
         uptime_min = int((time.monotonic() - self.started_monotonic) // 60)
         msg = (
             "📊 *DarkWeb-TeleBot Status Summary*\n"
