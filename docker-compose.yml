@@ -1,0 +1,121 @@
+version: '3.8'
+
+networks:
+  tor_internal:
+    internal: true
+  egress_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  tor_data:
+    driver: local
+
+services:
+  tor-proxy:
+    image: dperson/torproxy:latest
+    container_name: tor-proxy
+    restart: unless-stopped
+    networks:
+      - tor_internal
+      - egress_net
+    environment:
+      - TOR_CONTROL_PORT=9051
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9050"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  db:
+    image: postgres:15-alpine
+    container_name: telebot-db
+    restart: unless-stopped
+    networks:
+      - tor_internal
+    environment:
+      POSTGRES_DB: telebot_db
+      POSTGRES_USER: telebot_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    secrets:
+      - db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U telebot_user -d telebot_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: telebot-redis
+    restart: unless-stopped
+    networks:
+      - tor_internal
+    command: redis-server --save 60 1 --loglevel warning
+
+  crawler-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: telebot-crawler
+    restart: unless-stopped
+    networks:
+      - tor_internal
+    environment:
+      - SOCKS_PROXY=socks5h://tor-proxy:9050
+      - TOR_CONTROL_HOST=tor-proxy
+      - TOR_CONTROL_PORT=9051
+      - DATABASE_URL=postgresql://telebot_user:password@db:5432/telebot_db
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      tor-proxy:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 256m
+      - tor_data:/app/sessions
+    read_only: true
+    cap_drop:
+      - ALL
+    user: "10001:10001"
+
+  telebot-core:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: telebot-core
+    restart: unless-stopped
+    networks:
+      - egress_net
+      - tor_internal
+    command: ["python", "-m", "bot.main"]
+    environment:
+      - DATABASE_URL=postgresql://telebot_user:password@db:5432/telebot_db
+      - REDIS_URL=redis://redis:6379/0
+    secrets:
+      - bot_token
+      - admin_ids
+    depends_on:
+      - db
+      - redis
+    read_only: true
+    cap_drop:
+      - ALL
+    user: "10001:10001"
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  bot_token:
+    file: ./secrets/bot_token.txt
+  admin_ids:
+    file: ./secrets/admin_ids.txt
